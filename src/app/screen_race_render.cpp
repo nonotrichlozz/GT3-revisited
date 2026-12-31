@@ -1425,10 +1425,11 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
             // (A second screen gets the data as the race has it, before an overlay mod hides parts.)
             const bool on_second = show_second_screen(d);
             const auto commands = prepare_overlays(app, ui, d);
-            if (on_second) { // the map, the meters, the position and the lap are on the second screen
-                d.items &= u8(~(kItemMap | kItemMeters));
+            if (on_second) { // the map, meters, tyres, position, lap and times are on the second screen
+                d.items &= u8(~(kItemMap | kItemMeters | kItemTires)); // (kItemTimes stays: the pop-ups)
                 d.position = 0;
                 d.hide_lap = true;
+                d.hide_times = true;
             }
             if (original_res_) { // the HUD in the 4:3 frame
                 d.four_three = true;

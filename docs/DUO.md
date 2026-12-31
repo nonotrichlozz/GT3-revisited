@@ -1,13 +1,14 @@
 # GT3 Duo : la carte et les compteurs sur le second écran
 
 Version modifiée de GT3 Revisited pour les consoles Android à deux écrans. Pendant une course, l'écran du bas
-affiche le circuit, le compte-tours, la vitesse, le rapport, le tour et la place. La mini-carte et les compteurs
-disparaissent alors de l'écran du haut (les chronos y restent).
+affiche le circuit, le compte-tours, la vitesse, le rapport, le tour, la place, les temps (meilleur, dernier, tour en
+cours) et l'usure des pneus. Tout cela disparaît alors de l'écran du haut. Seuls les messages de passage y restent
+(décompte, temps intermédiaires, WRONG WAY, FINISH).
 
 ## Sur l'écran du bas
 
 - **Toucher** : bascule entre le tracé net et la mini-carte d'origine du jeu.
-- **Appui long** : désactive le second écran (les compteurs reviennent en haut), puis le réactive.
+- **Appui long** : désactive le second écran (tout revient en haut), puis le réactive.
 
 Il suit la langue de la console (français ou anglais) et l'unité de vitesse du jeu (km/h ou mph).
 

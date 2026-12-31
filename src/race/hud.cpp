@@ -665,6 +665,58 @@ void Hud::draw_gear(SDL_Renderer* r, const HudData& d, float gx, float gy, float
     put(p.shift, ":", gs_colour(lit ? 0x800000FFu : 0x80000000u));
 }
 
+std::vector<HudTime> hud_times(const HudData& d, int view) {
+    std::vector<HudTime> out;
+    if (!(d.items & kItemTimes)) return out;
+    auto ms = [](double s) {
+        if (!(s >= 0)) return -1; // (as Hud::format_time)
+        const long long v = std::llround(s * 1000.0);
+        return v == 359999999 ? -1 : int(std::min<long long>(v, 59999999));
+    };
+    auto tenths = [&](float kmh) {
+        const float v = d.imperial ? kmh * 0.62139f : kmh; // (as Hud::speed_text)
+        return v > 0 ? int(std::lround(std::min(v, 999.9f) * 10.0f)) : -1;
+    };
+    const bool lap_goes = d.finished && (hud_row(d.mode, HudPart::TimeLine, int(TimeLine::LapTimes), view) ||
+                                         hud_row(d.mode, HudPart::TimeLine, int(TimeLine::Last), view));
+    for (const HudRow& row : hud_layout(d.mode)) {
+        if (row.view != kAnyView && row.view != view) continue;
+        if (row.part == HudPart::Target) {
+            const size_t i = std::min<size_t>(row.sub, 2);
+            out.push_back({kHudTarget + int(i), 0, ms(d.license_targets[i])});
+            continue;
+        }
+        if (row.part != HudPart::TimeLine) continue;
+        const TimeLine kind = TimeLine(row.sub);
+        const int k = int(kind);
+        switch (kind) {
+        case TimeLine::LapTimes: {
+            const int lines = std::max(d.lap_list_lines, 1), kept = int(d.lap_times.size());
+            const int first = std::max(kept - lines, 0), number = std::max(d.laps_recorded - lines + 1, 1);
+            for (int i = 0; i < lines; ++i)
+                out.push_back({k, number + i, ms(first + i < kept ? d.lap_times[size_t(first + i)] : -1)});
+            break;
+        }
+        case TimeLine::Total:
+        case TimeLine::TotalTime: out.push_back({k, 0, ms(d.total_time)}); break;
+        case TimeLine::Best:
+        case TimeLine::BestTime: out.push_back({k, 0, ms(d.best_lap)}); break;
+        case TimeLine::Last: out.push_back({k, 0, ms(d.last_lap)}); break;
+        case TimeLine::Lap:
+            if (!lap_goes) out.push_back({k, 0, ms(d.lap_time)});
+            break;
+        case TimeLine::Time: out.push_back({k, 0, ms(d.lap_time)}); break;
+        case TimeLine::Record:
+        case TimeLine::RecordLap:
+        case TimeLine::Fastest:
+        case TimeLine::PolePosition: out.push_back({k, 0, ms(d.session_best)}); break;
+        case TimeLine::RecordSpeed: out.push_back({k, 0, -1}); break;
+        case TimeLine::BestSpeed: out.push_back({k, 0, tenths(d.best_kmh)}); break;
+        }
+    }
+    return out;
+}
+
 // The lap count and the time lines of the mode (presentation §D4), right-aligned at their
 // rows' x (pushed outward in 16:9): values in sw_16 with sw_12 labels, the label's right edge
 // max(value width, 90) + 10 left of the value's.
@@ -684,6 +736,7 @@ void Hud::draw_times(SDL_Renderer* r, const HudData& d, int view) {
         text(r, ux(R), uy(y), buf, "sw_20", 1, kAmber, text::HAlign::Right, true);
         text(r, ux(R - width(buf, "sw_20", 30) - 10), uy(y), "Lap", "sw_16", 1, kAmber, text::HAlign::Right, true);
     }
+    if (d.hide_times) return;
     auto line = [&](float R, float y, const char* label, double t) {
         std::string s = format_time(t);
         text(r, ux(R), uy(y), s, "sw_16", 1, kAmber, text::HAlign::Right, true);

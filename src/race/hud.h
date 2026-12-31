@@ -55,6 +55,7 @@ struct HudData {
     HudMode mode = HudMode::Race;
     u8 items = kLiveItems;
     bool hide_lap = false;
+    bool hide_times = false; // the times column goes (a second screen shows it)
     bool live = true; // live play: the position and the message display (WRONG WAY, AUTO DRIVE)
     float speed_kmh = 0;
     float rpm = 0;
@@ -146,6 +147,16 @@ struct HudData {
 
 // A race place as the HUD's rank font draws it: "1st", "2nd", "3rd", "4th" .. "11th", "12th", "13th", "21st", "32nd".
 std::string rank_ordinal(int n);
+
+// A line of the times column, for a display that shows the column elsewhere (platform/second_screen.h).
+struct HudTime {
+    int kind = 0;   // TimeLine; a licence target: kHudTarget + 0..2 (gold, silver, bronze)
+    int lap = 0;    // TimeLine::LapTimes: the lap's number
+    int value = -1; // milliseconds, or tenths of km/h or mph for a speed line; -1: none (dashes)
+};
+constexpr int kHudTarget = 100;
+// The lines draw() shows for `d` in view `view` (0 onboard, 1 outside), in the column's order.
+std::vector<HudTime> hud_times(const HudData& d, int view);
 
 class Hud {
 public:

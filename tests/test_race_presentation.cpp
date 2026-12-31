@@ -240,6 +240,46 @@ TEST(race_speedometer_scale) {
     CHECK(Hud::speed_scale(146.0f, false).n == 3 && Hud::speed_scale(145.0f, false).n == 2);
 }
 
+TEST(race_hud_times_elsewhere) {
+    // The times column's lines, as a second screen shows them (milliseconds; -1: dashes).
+    auto same = [](const std::vector<HudTime>& got, const std::vector<HudTime>& want) {
+        return std::equal(got.begin(), got.end(), want.begin(), want.end(), [](const HudTime& a, const HudTime& b) {
+            return a.kind == b.kind && a.lap == b.lap && a.value == b.value;
+        });
+    };
+    const int best = int(TimeLine::Best), last = int(TimeLine::Last), lap = int(TimeLine::Lap);
+    HudData d;
+    d.best_lap = 61.2345, d.last_lap = -1, d.lap_time = 40.133;
+    CHECK(same(hud_times(d, 1), {{best, 0, 61235}, {last, 0, -1}, {lap, 0, 40133}}));
+    d.finished = true; // the Lap line goes
+    CHECK(same(hud_times(d, 1), {{best, 0, 61235}, {last, 0, -1}}));
+    d.items &= u8(~kItemTimes);
+    CHECK(hud_times(d, 1).empty());
+
+    HudData e; // endurance: the total and the list of the last laps, numbered
+    e.mode = HudMode::Endurance;
+    e.total_time = 190.5, e.best_lap = 62.0, e.lap_time = 4.0;
+    e.lap_times = {65.0, 63.5, 62.0, 64.0};
+    e.laps_recorded = 4;
+    const int list = int(TimeLine::LapTimes);
+    CHECK(same(hud_times(e, 1), {{int(TimeLine::Total), 0, 190500},
+                                 {best, 0, 62000},
+                                 {list, 2, 63500},
+                                 {list, 3, 62000},
+                                 {list, 4, 64000},
+                                 {lap, 0, 4000}}));
+
+    HudData l; // a licence test: the three target times after the clock
+    l.mode = HudMode::License;
+    l.best_lap = -1, l.lap_time = 12.5;
+    l.license_targets = {30.0, 31.0, 32.0};
+    CHECK(same(hud_times(l, 1), {{best, 0, -1},
+                                 {int(TimeLine::Time), 0, 12500},
+                                 {kHudTarget, 0, 30000},
+                                 {kHudTarget + 1, 0, 31000},
+                                 {kHudTarget + 2, 0, 32000}}));
+}
+
 TEST(race_hud_needle_passes) {
     // presentation §D1: 8 passes, the first draw (no last angle) all at the angle, jittered by
     // minus the running sum of the steps.

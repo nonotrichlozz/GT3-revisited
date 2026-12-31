@@ -1,5 +1,5 @@
-// A dual-screen handheld's second screen (platform/second_screen.h): the circuit and the meters
-// of a live race.
+// A dual-screen handheld's second screen (platform/second_screen.h): the circuit, the meters and
+// the times of a live race.
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
@@ -43,7 +43,7 @@ void RaceScreen::load_second_screen(ByteSpan gtcm) {
 }
 
 // Sends this frame to the second screen. True while it shows the race: the race's own picture
-// then leaves out the mini-map, the meters, the position and the lap count.
+// then leaves out the mini-map, the meters, the position, the lap count, the times and the tyres.
 bool RaceScreen::show_second_screen(const HudData& d) {
     if (!live_view() || preview_ || !track_) return false;
     if (!second_sent_) {
@@ -68,6 +68,12 @@ bool RaceScreen::show_second_screen(const HudData& d) {
         f.position = d.position;
         f.cars = d.cars;
     }
+    for (const race::HudTime& t : race::hud_times(d, view)) f.times.insert(f.times.end(), {t.kind, t.lap, t.value});
+    if (d.show_tires && (d.items & race::kItemTires) && hud_row(d.mode, HudPart::Tires, -1, view))
+        for (const int level : d.tire_levels) {
+            const SDL_Color c = race::Hud::tire_color(level);
+            f.tyres.push_back(u32(c.r) << 16 | u32(c.g) << 8 | u32(c.b));
+        }
     second_point(d.player_x, d.player_z, f.car_points);
     for (const auto& [x, z] : d.others) second_point(x, z, f.car_points);
     if (d.section) {

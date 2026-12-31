@@ -28,7 +28,10 @@ bool second_screen_frame(const SecondFrame& f) {
     // (SecondScreen.java reads them in this order.)
     std::vector<float> v{f.speed,         f.imperial ? 1.0f : 0.0f, f.rpm,          f.tach_max_rpm,
                          f.shift_rpm,     float(f.gear),            float(f.lap),   float(f.laps),
-                         float(f.position), float(f.cars),          float(f.car_points.size() / 2)};
+                         float(f.position), float(f.cars),          float(f.car_points.size() / 2),
+                         float(f.times.size() / 3), float(f.tyres.size())};
+    for (const int t : f.times) v.push_back(float(t)); // (exact: milliseconds below 4 h 39 min)
+    for (const u32 c : f.tyres) v.push_back(float(c));
     v.insert(v.end(), f.car_points.begin(), f.car_points.end());
     v.insert(v.end(), f.marks.begin(), f.marks.end());
     return with_activity_method("secondScreenFrame", "([F)Z", [&](JNIEnv* env, jobject activity, jmethodID m) -> bool {

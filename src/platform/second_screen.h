@@ -1,8 +1,8 @@
 #pragma once
 
 // A dual-screen handheld's second screen: during a live race the circuit, the tachometer, the
-// speed, the gear, the lap and the position are shown there, and the race's own picture leaves
-// out its mini-map and meters. Android only (android/.../SecondScreen.java draws it); elsewhere,
+// speed, the gear, the lap, the position, the times and the tyre gauge are shown there, and the
+// race's own picture leaves them out. Android only (android/.../SecondScreen.java draws it); elsewhere,
 // and on a device with one screen, nothing is shown and second_screen_frame returns false.
 
 #include "base/bytes.h"
@@ -31,6 +31,8 @@ struct SecondFrame {
     int position = 0, cars = 0; // position 0: not shown
     std::vector<float> car_points; // x, y pairs in map pixels, the player's first
     std::vector<float> marks;      // a point-to-point section's start and finish (x, y, x, y); empty: none
+    std::vector<int> times;        // the times column: kind, lap number, value per line (race::HudTime)
+    std::vector<u32> tyres;        // the tyre gauge, 0xRRGGBB: FL, FR, RL, RR; empty: none
 };
 
 void second_screen_course(const SecondCourse& course);

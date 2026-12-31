@@ -30,8 +30,9 @@ import android.widget.FrameLayout;
 import java.util.Locale;
 
 /**
- * A dual-screen handheld's second screen: during a race the circuit, the tachometer, the speed, the gear, the lap and
- * the position, over a background (SecondBackground). Native code sends the data (src/platform/second_screen.cpp).
+ * A dual-screen handheld's second screen: during a race the circuit, the tachometer, the speed, the gear, the lap,
+ * the position, the times and the tyre gauge, over a background (SecondBackground). Native code sends the data
+ * (src/platform/second_screen.cpp).
  * During a race a tap switches the circuit between the drawn road and the game's own map picture. Between races, two
  * buttons choose the background and a tap changes the waves' colour. A long press turns the second screen off (the
  * race's picture then keeps its mini-map and meters) and on again. The choices are remembered.
@@ -273,7 +274,7 @@ final class SecondScreen {
 
         private boolean racing() {
             final float[] v = frame;
-            return v != null && v.length >= 11 && course != null
+            return v != null && v.length >= 13 && course != null
                     && SystemClock.uptimeMillis() - frameTime <= IDLE_AFTER_MS;
         }
 
@@ -324,8 +325,10 @@ final class SecondScreen {
             final float speed = v[0], rpm = v[2], max = Math.max(1000f, v[3]), shift = v[4];
             final boolean imperial = v[1] != 0;
             final int gear = (int) v[5], lap = (int) v[6], laps = (int) v[7], position = (int) v[8], cars = (int) v[9];
-            final int count = (int) v[10];
-            if (count < 0 || v.length < 11 + 2 * count) return;
+            final int count = (int) v[10], lines = (int) v[11], tyres = (int) v[12];
+            // Then, in this order: the times (three values a line), the tyres' colours, the cars and the marks.
+            final int tyresAt = 13 + 3 * lines, carsAt = tyresAt + tyres;
+            if (count < 0 || lines < 0 || tyres < 0 || v.length < carsAt + 2 * count) return;
 
             // A wide screen: the circuit on the left, the meters on the right. Else: the circuit on top.
             final float pad = unit * 0.035f;
@@ -342,8 +345,15 @@ final class SecondScreen {
                 dial.set(pad, split + pad, w * 0.62f, h - pad);
                 boxes.set(w * 0.62f + pad, split + pad, w - pad, h - pad);
             }
+            if (lines > 0) { // the times under the circuit, level with the lap and the position
+                final RectF times = new RectF(map);
+                times.top = wide ? boxes.top : map.bottom - h * 0.13f;
+                map.bottom = times.top - pad;
+                drawTimes(canvas, times, v, 13, lines, imperial);
+            }
             drawCircuit(canvas, c, map);
-            drawCars(canvas, v, count);
+            drawCars(canvas, v, carsAt, count);
+            if (tyres == 4) drawTyres(canvas, map, v, tyresAt);
             drawDial(canvas, dial, speed, imperial, rpm, max, shift, gear);
             drawBoxes(canvas, boxes, wide, lap, laps, position, cars);
             postInvalidateDelayed(IDLE_AFTER_MS + 100); // (to the idle picture once the frames stop)
@@ -429,9 +439,9 @@ final class SecondScreen {
             canvas.drawCircle(x, y, radius, paint);
         }
 
-        private void drawCars(Canvas canvas, float[] v, int count) {
-            final float[] at = new float[v.length - 11];
-            System.arraycopy(v, 11, at, 0, at.length);
+        private void drawCars(Canvas canvas, float[] v, int from, int count) {
+            final float[] at = new float[v.length - from];
+            System.arraycopy(v, from, at, 0, at.length);
             if (at.length % 2 != 0) return;
             toView.mapPoints(at);
             // A point-to-point section: its start green, its finish amber.
@@ -504,6 +514,86 @@ final class SecondScreen {
             centred(canvas, g, cx, cy + r * 0.13f, r * 0.6f, shiftNow ? Color.WHITE : gear < 0 ? RED : AMBER, figures);
             centred(canvas, Integer.toString(Math.round(speed)), cx, cy + r * 0.6f, r * 0.36f, Color.WHITE, figures);
             centred(canvas, imperial ? "mph" : "km/h", cx, cy + r * 0.76f, r * 0.12f, GREY, labels);
+        }
+
+        // The times column (race::HudTime): the run's own times in a row, then the list of the last laps or the
+        // licence's target times in a second one. Each line is a kind, a lap number and a value.
+        private void drawTimes(Canvas canvas, RectF area, float[] v, int from, int lines, boolean imperial) {
+            int upper = 0;
+            for (int i = 0; i < lines; ++i)
+                if (!second((int) v[from + 3 * i])) ++upper;
+            final int lower = lines - upper, rows = (upper > 0 ? 1 : 0) + (lower > 0 ? 1 : 0);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(CARD);
+            final float round = area.height() * 0.14f;
+            canvas.drawRoundRect(area, round, round, paint);
+            final float rowHeight = area.height() / rows;
+            int above = 0, below = 0;
+            for (int i = 0; i < lines; ++i) {
+                final int at = from + 3 * i, kind = (int) v[at], lap = (int) v[at + 1], value = (int) v[at + 2];
+                final boolean low = second(kind);
+                final int column = low ? below++ : above++, columns = low ? lower : upper;
+                final float width = area.width() / columns, x = area.left + width * (column + 0.5f);
+                final float top = area.top + (low && upper > 0 ? rowHeight : 0);
+                final float small = Math.min(rowHeight * 0.2f, width * 0.13f);
+                final float big = Math.min(rowHeight * 0.42f, width * 0.23f);
+                centred(canvas, lineLabel(kind, lap), x, top + rowHeight * 0.36f, small, lineColour(kind), labels);
+                final boolean current = kind == 5 || kind == 10; // the lap being run
+                centred(canvas, lineValue(kind, value, imperial), x, top + rowHeight * 0.8f, big,
+                        current ? AMBER : Color.WHITE, figures);
+            }
+        }
+
+        // (TimeLine::LapTimes, and the licence targets)
+        private boolean second(int kind) {
+            return kind == 1 || kind >= 100;
+        }
+
+        private String lineLabel(int kind, int lap) {
+            switch (kind) {
+                case 1: return (french ? "TOUR " : "LAP ") + lap;
+                case 2: case 14: return "TOTAL";
+                case 3: case 6: case 12: return french ? "MEILLEUR" : "BEST";
+                case 4: return french ? "DERNIER" : "LAST";
+                case 5: case 10: return french ? "CHRONO" : "TIME";
+                case 7: case 8: case 11: return "RECORD";
+                case 9: return "P.P.";
+                case 13: return french ? "LE PLUS RAPIDE" : "FASTEST";
+                case 100: return french ? "OR" : "GOLD";
+                case 101: return french ? "ARGENT" : "SILVER";
+                case 102: return "BRONZE";
+                default: return "";
+            }
+        }
+
+        private int lineColour(int kind) {
+            switch (kind) {
+                case 100: return 0xFFFFD24A;
+                case 101: return 0xFFD5DCE6;
+                case 102: return 0xFFE09A5B;
+                default: return GREY;
+            }
+        }
+
+        // A time in milliseconds, or a speed line's (11, 12) tenths; below 0: dashes, as the race's own display.
+        private String lineValue(int kind, int value, boolean imperial) {
+            if (kind == 11 || kind == 12)
+                return value < 0 ? "---.-" : value / 10 + "." + value % 10 + (imperial ? " mph" : " km/h");
+            if (value < 0) return "-'--.---";
+            return String.format(Locale.US, "%d'%02d.%03d", value / 60000, value / 1000 % 60, value % 1000);
+        }
+
+        // The tyre gauge, four tyres in their wear colour, in the circuit's lower right corner.
+        private void drawTyres(Canvas canvas, RectF area, float[] v, int from) {
+            final float wide = area.height() * 0.045f, tall = wide * 1.7f, gap = wide * 0.45f;
+            for (int i = 0; i < 4; ++i) {
+                final float left = area.right - (2 - i % 2) * (wide + gap);
+                final float top = area.bottom - (2 - i / 2) * (tall + gap);
+                rect.set(left, top, left + wide, top + tall);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xFF000000 | (int) v[from + i]);
+                canvas.drawRoundRect(rect, wide * 0.3f, wide * 0.3f, paint);
+            }
         }
 
         private void drawBoxes(Canvas canvas, RectF area, boolean wide, int lap, int laps, int position, int cars) {
