@@ -197,6 +197,11 @@ bool App::init(int argc, char** argv) {
     // off on Android, where opening one asks the player for permission; this one alone is on. Refused,
     // the wheel steers as before, without force feedback.
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_LG4FF, "1");
+    // Sound: it stuttered and crackled on a Retroid Pocket Duo with SDL's defaults, which ask for
+    // AAudio's low-latency mode and leave the device's buffer size to the system. The normal mode
+    // and a buffer of 1024-frame blocks give up a little delay for a steadier sound.
+    SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, "0");
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "1024");
 #endif
 #ifdef SDL_PLATFORM_WINDOWS
     // Xbox pads through SDL's RAWINPUT driver, for their impulse triggers, unless [input] xbox_driver = xinput:
