@@ -21,6 +21,7 @@ jobs:
       CCACHE_NOHASHDIR: 'true'
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 1G
+      DUO_KEYSTORE: /home/runner/.android/debug.keystore
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -62,6 +63,14 @@ jobs:
         run: ./gradlew --no-daemon assembleDebug -Pduo -Pabis=arm64-v8a -PcompilerLauncher=ccache
       - name: Name the APK
         run: cp android/app/build/outputs/apk/debug/*.apk gt3-duo.apk
+      - name: Check the signing key
+        run: |
+          apksigner=$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n 1)
+          want=$(keytool -exportcert -keystore "$DUO_KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          got=$("$apksigner" verify --print-certs gt3-duo.apk | sed -n 's/.*certificate SHA-256 digest: *//p' | head -n 1)
+          echo "key $want"
+          echo "apk $got"
+          test -n "$got" && test "$got" = "$want"
       - uses: actions/upload-artifact@v4
         with:
           name: gt3-duo-apk
