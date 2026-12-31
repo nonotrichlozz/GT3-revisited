@@ -58,6 +58,7 @@
 #include "track/track.h"
 #include "race/post_run.h"
 #include "race/billboards.h"
+#include "platform/second_screen.h"
 #include "race/lamp_glows.h"
 #include "race/race_panels.h"
 #include "race/sun_glare.h"
@@ -1645,6 +1646,14 @@ private:
     bool overlay_view() const;
     void sample_overlay(App& app);
     std::span<const overlay::Command> prepare_overlays(App& app, Ui& ui, HudData& d);
+    // A dual-screen handheld's second screen (screen_race_second.cpp): the course at its load, each
+    // frame of a live race, and the map's transform for its points.
+    void load_second_screen(ByteSpan gtcm);
+    bool show_second_screen(const HudData& d);
+    void second_point(float x, float z, std::vector<float>& out) const;
+    platform::SecondCourse second_course_;
+    CourseMapImage second_map_; // (its picture moved into second_course_; w 0: the course has none)
+    bool second_sent_ = false;
     EngineSound engine_;
     MotorBanks motor_, motor2_; // synthesised banks when player 1's / player 2's car is an electric mod car
     // The engine sound each player's banks were loaded for (load_player_engines).

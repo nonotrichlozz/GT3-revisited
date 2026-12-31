@@ -1,0 +1,472 @@
+package org.gt3revisited.gt3r;
+
+import android.app.Activity;
+import android.app.Presentation;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.hardware.display.DisplayManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.DisplayMetrics;
+import android.util.Log;
+import android.view.Display;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+
+import java.util.Locale;
+
+/**
+ * A dual-screen handheld's second screen during a race: the circuit, the tachometer, the speed, the gear, the lap and
+ * the position. Native code sends the data (src/platform/second_screen.cpp). A tap switches the circuit between the
+ * drawn road and the game's own map picture; a long press turns the second screen off (the race's picture then keeps
+ * its mini-map and meters) and on again. Both choices are remembered.
+ */
+final class SecondScreen {
+    private static final long IDLE_AFTER_MS = 1500; // no frame for this long: the race is over or left
+
+    private static final class Course {
+        final Bitmap map;   // the game's map picture, or null
+        final float[] line; // the road's centre line in its pixels: x, y pairs, a closed loop from the start line
+
+        Course(Bitmap map, float[] line) {
+            this.map = map;
+            this.line = line;
+        }
+    }
+
+    private final Activity activity;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final SharedPreferences prefs;
+    private final boolean french = "fr".equals(Locale.getDefault().getLanguage());
+
+    // Written by the game's thread, drawn by the UI thread.
+    private volatile Course course;
+    private volatile float[] frame; // second_screen.cpp's values
+    private volatile long frameTime;
+    private long nextTry; // (the game's thread alone)
+
+    private volatile Dash dash; // the view on the second screen while the panel is up
+    private volatile boolean off, mapPicture;
+    private Panel panel;     // (the UI thread alone, as `stopped`)
+    private boolean stopped; // the activity is not visible
+
+    SecondScreen(Activity activity) {
+        this.activity = activity;
+        prefs = activity.getSharedPreferences("second_screen", Context.MODE_PRIVATE);
+        off = prefs.getBoolean("off", false);
+        mapPicture = prefs.getBoolean("map_picture", false);
+    }
+
+    /** The race's course (game thread). `pixels` are ARGB, empty where the course has no map picture. */
+    void course(int[] pixels, int width, int height, float[] line) {
+        Bitmap map = width > 0 && height > 0 && pixels.length == width * height
+                ? Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888) : null;
+        course = new Course(map, line);
+    }
+
+    /** One frame of the race (game thread): true while the second screen shows it. */
+    boolean frame(float[] values) {
+        frame = values;
+        long now = SystemClock.uptimeMillis();
+        frameTime = now;
+        Dash view = dash;
+        if (view != null) {
+            if (!off) view.postInvalidate();
+            return !off;
+        }
+        if (now >= nextTry) { // (no second screen, or not up yet: looked for once a second)
+            nextTry = now + 1000;
+            handler.post(this::open);
+        }
+        return false;
+    }
+
+    /** The activity is no longer visible (UI thread). */
+    void stop() {
+        stopped = true;
+        if (panel != null) panel.dismiss();
+        panel = null;
+        dash = null;
+    }
+
+    /** The activity is visible again (UI thread). */
+    void start() {
+        stopped = false;
+    }
+
+    private void open() {
+        if (panel != null || stopped || activity.isFinishing() || activity.isDestroyed()) return;
+        Display display = pick();
+        if (display == null) return;
+        try {
+            Panel shown = new Panel(activity, display);
+            shown.setOnDismissListener(d -> { // (also when the screen is unplugged)
+                if (panel == shown) {
+                    panel = null;
+                    dash = null;
+                }
+            });
+            shown.show();
+            panel = shown;
+            dash = shown.view;
+        } catch (RuntimeException e) { // (the display went away, or the system refuses one for now)
+            Log.w("GT3R", "Second screen: cannot show", e);
+        }
+    }
+
+    private Display pick() {
+        DisplayManager displays = activity.getSystemService(DisplayManager.class);
+        int own = activity.getWindowManager().getDefaultDisplay().getDisplayId();
+        Display found = smallest(displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION), own);
+        // (some handhelds do not list their second panel as a presentation display)
+        return found != null ? found : smallest(displays.getDisplays(), own);
+    }
+
+    // The smallest usable display other than the game's own (a docked television is larger than a handheld's panel).
+    private static Display smallest(Display[] all, int own) {
+        Display best = null;
+        long bestArea = Long.MAX_VALUE;
+        DisplayMetrics metrics = new DisplayMetrics();
+        for (Display d : all) {
+            if (d.getDisplayId() == own || d.getState() == Display.STATE_OFF
+                    || (d.getFlags() & Display.FLAG_PRIVATE) != 0) continue;
+            d.getRealMetrics(metrics);
+            long area = (long) metrics.widthPixels * metrics.heightPixels;
+            if (area < bestArea) {
+                best = d;
+                bestArea = area;
+            }
+        }
+        return best;
+    }
+
+    private final class Panel extends Presentation {
+        final Dash view;
+
+        Panel(Context context, Display display) {
+            super(context, display, R.style.AppTheme);
+            view = new Dash(getContext());
+        }
+
+        @Override
+        protected void onCreate(Bundle savedInstanceState) {
+            super.onCreate(savedInstanceState);
+            Window window = getWindow();
+            // Not focusable: a touch here must not take the controller away from the game.
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            window.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+            setCancelable(false);
+            setContentView(view);
+            view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    /** The dashboard. */
+    private final class Dash extends View {
+        private static final int CARD = 0xFF14171C;
+        private static final int LINE = 0xFF2A303A;
+        private static final int ROAD = 0xFFD7DCE4;
+        private static final int AMBER = 0xFFFFB300;
+        private static final int RED = 0xFFE5322D;
+        private static final int GREY = 0xFF8A93A1;
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Typeface figures = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC);
+        private final Typeface labels = Typeface.create("sans-serif-condensed", Typeface.BOLD);
+        private final RectF rect = new RectF();
+        private final Matrix toCircuit = new Matrix(); // map pixels to `circuit`
+        private final Matrix toView = new Matrix();    // map pixels to the view
+
+        private Bitmap circuit; // the road or the map picture, drawn once per course, size and choice
+        private Course circuitCourse;
+        private boolean circuitPicture;
+        private float roadWidth;
+
+        Dash(Context context) {
+            super(context);
+            setOnClickListener(v -> {
+                if (off) return;
+                mapPicture = !mapPicture;
+                prefs.edit().putBoolean("map_picture", mapPicture).apply();
+                invalidate();
+            });
+            setOnLongClickListener(v -> {
+                off = !off;
+                prefs.edit().putBoolean("off", off).apply();
+                invalidate();
+                return true;
+            });
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            final int w = getWidth(), h = getHeight();
+            canvas.drawColor(Color.BLACK);
+            final float unit = Math.min(w, h);
+            if (off) {
+                centred(canvas, french ? "Second écran désactivé" : "Second screen off", w / 2f, h / 2f, unit * 0.06f,
+                        GREY, labels);
+                centred(canvas, french ? "Appui long pour le réactiver" : "Long press to turn it on", w / 2f,
+                        h / 2f + unit * 0.09f, unit * 0.045f, GREY, labels);
+                return;
+            }
+            final float[] v = frame;
+            final Course c = course;
+            if (v == null || v.length < 11 || c == null || SystemClock.uptimeMillis() - frameTime > IDLE_AFTER_MS) {
+                centred(canvas, "GT3", w / 2f, h / 2f + unit * 0.07f, unit * 0.2f, LINE, figures);
+                return;
+            }
+            final float speed = v[0], rpm = v[2], max = Math.max(1000f, v[3]), shift = v[4];
+            final boolean imperial = v[1] != 0;
+            final int gear = (int) v[5], lap = (int) v[6], laps = (int) v[7], position = (int) v[8], cars = (int) v[9];
+            final int count = (int) v[10];
+            if (count < 0 || v.length < 11 + 2 * count) return;
+
+            // A wide screen: the circuit on the left, the meters on the right. Else: the circuit on top.
+            final float pad = unit * 0.035f;
+            final boolean wide = w >= h * 1.25f;
+            final RectF map = new RectF(), dial = new RectF(), boxes = new RectF();
+            if (wide) {
+                final float split = w * 0.57f;
+                map.set(pad, pad, split - pad / 2, h - pad);
+                dial.set(split + pad / 2, pad, w - pad, h * 0.74f);
+                boxes.set(split + pad / 2, h * 0.74f + pad, w - pad, h - pad);
+            } else {
+                final float split = h * 0.56f;
+                map.set(pad, pad, w - pad, split);
+                dial.set(pad, split + pad, w * 0.62f, h - pad);
+                boxes.set(w * 0.62f + pad, split + pad, w - pad, h - pad);
+            }
+            drawCircuit(canvas, c, map);
+            drawCars(canvas, v, count);
+            drawDial(canvas, dial, speed, imperial, rpm, max, shift, gear);
+            drawBoxes(canvas, boxes, wide, lap, laps, position, cars);
+            postInvalidateDelayed(IDLE_AFTER_MS + 100); // (to the idle picture once the frames stop)
+        }
+
+        // ---- the circuit
+
+        private void drawCircuit(Canvas canvas, Course c, RectF area) {
+            final int w = Math.max(1, (int) area.width()), h = Math.max(1, (int) area.height());
+            final boolean picture = c.map != null && (mapPicture || c.line.length < 6);
+            if (circuit == null || circuitCourse != c || circuitPicture != picture || circuit.getWidth() != w
+                    || circuit.getHeight() != h) {
+                circuit = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                circuitCourse = c;
+                circuitPicture = picture;
+                buildCircuit(new Canvas(circuit), c, w, h, picture);
+            }
+            toView.set(toCircuit);
+            toView.postTranslate(area.left, area.top);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.WHITE);
+            canvas.drawBitmap(circuit, area.left, area.top, paint);
+        }
+
+        // Draws the circuit into `into` and sets toCircuit.
+        private void buildCircuit(Canvas into, Course c, int w, int h, boolean picture) {
+            float left = Float.MAX_VALUE, top = Float.MAX_VALUE, right = -Float.MAX_VALUE, bottom = -Float.MAX_VALUE;
+            for (int i = 0; i + 1 < c.line.length; i += 2) {
+                left = Math.min(left, c.line[i]);
+                right = Math.max(right, c.line[i]);
+                top = Math.min(top, c.line[i + 1]);
+                bottom = Math.max(bottom, c.line[i + 1]);
+            }
+            if (right <= left || bottom <= top) { // (no road line: the whole picture)
+                left = top = 0;
+                right = c.map != null ? c.map.getWidth() : 1;
+                bottom = c.map != null ? c.map.getHeight() : 1;
+            }
+            final float scale = 0.9f * Math.min(w / (right - left), h / (bottom - top));
+            toCircuit.reset();
+            toCircuit.postTranslate(-(left + right) / 2, -(top + bottom) / 2);
+            toCircuit.postScale(scale, scale);
+            toCircuit.postTranslate(w / 2f, h / 2f);
+            roadWidth = Math.max(5f, Math.min(w, h) * 0.022f);
+            if (picture) {
+                into.drawBitmap(c.map, toCircuit, paint);
+                return;
+            }
+            if (c.line.length < 6) return;
+            final float[] at = c.line.clone();
+            toCircuit.mapPoints(at);
+            final Path road = new Path();
+            road.moveTo(at[0], at[1]);
+            for (int i = 2; i + 1 < at.length; i += 2) road.lineTo(at[i], at[i + 1]);
+            road.close();
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(roadWidth * 1.9f);
+            paint.setColor(LINE);
+            into.drawPath(road, paint);
+            paint.setStrokeWidth(roadWidth);
+            paint.setColor(ROAD);
+            into.drawPath(road, paint);
+            // The start line, across the road at the loop's first point.
+            final int ahead = Math.min(at.length - 2, 6);
+            final float dx = at[ahead] - at[0], dy = at[ahead + 1] - at[1];
+            final float length = (float) Math.hypot(dx, dy);
+            if (length > 0) {
+                final float nx = -dy / length * roadWidth * 1.6f, ny = dx / length * roadWidth * 1.6f;
+                paint.setStrokeCap(Paint.Cap.BUTT);
+                paint.setStrokeWidth(roadWidth * 0.7f);
+                paint.setColor(RED);
+                into.drawLine(at[0] - nx, at[1] - ny, at[0] + nx, at[1] + ny, paint);
+            }
+        }
+
+        private void dot(Canvas canvas, float x, float y, float radius, int fill, int ring) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(ring);
+            canvas.drawCircle(x, y, radius * 1.4f, paint);
+            paint.setColor(fill);
+            canvas.drawCircle(x, y, radius, paint);
+        }
+
+        private void drawCars(Canvas canvas, float[] v, int count) {
+            final float[] at = new float[v.length - 11];
+            System.arraycopy(v, 11, at, 0, at.length);
+            if (at.length % 2 != 0) return;
+            toView.mapPoints(at);
+            // A point-to-point section: its start green, its finish amber.
+            if (at.length >= 2 * count + 4) {
+                dot(canvas, at[2 * count], at[2 * count + 1], roadWidth * 0.7f, 0xFF2ECC71, Color.BLACK);
+                dot(canvas, at[2 * count + 2], at[2 * count + 3], roadWidth * 0.7f, AMBER, Color.BLACK);
+            }
+            for (int i = 1; i < count; ++i)
+                dot(canvas, at[2 * i], at[2 * i + 1], roadWidth * 0.65f, 0xFF4FA8FF, Color.BLACK);
+            if (count > 0) dot(canvas, at[0], at[1], roadWidth * 0.95f, 0xFFFF3B30, Color.WHITE); // the player on top
+        }
+
+        // ---- the meters
+
+        private void drawDial(Canvas canvas, RectF area, float speed, boolean imperial, float rpm, float max,
+                float shift, int gear) {
+            final float cx = area.centerX(), cy = area.centerY();
+            final float r = Math.min(area.width(), area.height()) / 2 * 0.97f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(CARD);
+            canvas.drawCircle(cx, cy, r, paint);
+
+            // 270 degrees from the bottom left, clockwise.
+            final float from = 135, sweep = 270;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.BUTT);
+            paint.setStrokeWidth(r * 0.09f);
+            rect.set(cx - r * 0.91f, cy - r * 0.91f, cx + r * 0.91f, cy + r * 0.91f);
+            paint.setColor(LINE);
+            canvas.drawArc(rect, from, sweep, false, paint);
+            final boolean redBand = shift > 0 && shift < max;
+            if (redBand) {
+                paint.setColor(0xFF6E1F1C);
+                canvas.drawArc(rect, from + sweep * shift / max, sweep * (1 - shift / max), false, paint);
+            }
+            final float turn = sweep * Math.max(0, Math.min(1, rpm / max));
+            paint.setColor(redBand && rpm >= shift ? RED : Color.WHITE);
+            canvas.drawArc(rect, from, turn, false, paint);
+
+            // Marks and figures, in thousands of rpm (every other figure on a long scale).
+            final int thousands = Math.round(max / 1000);
+            for (int i = 0; i <= thousands; ++i) {
+                final double a = Math.toRadians(from + sweep * i / thousands);
+                final float ux = (float) Math.cos(a), uy = (float) Math.sin(a);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(r * 0.018f);
+                paint.setColor(redBand && i * 1000 >= shift ? RED : GREY);
+                canvas.drawLine(cx + ux * r * 0.78f, cy + uy * r * 0.78f, cx + ux * r * 0.84f, cy + uy * r * 0.84f, paint);
+                if (thousands <= 12 || i % 2 == 0)
+                    centred(canvas, Integer.toString(i), cx + ux * r * 0.66f, cy + uy * r * 0.66f + r * 0.045f,
+                            r * 0.12f, redBand && i * 1000 >= shift ? RED : GREY, labels);
+            }
+            // The needle, short: the middle is the gear's.
+            final double a = Math.toRadians(from + turn);
+            final float ux = (float) Math.cos(a), uy = (float) Math.sin(a);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(r * 0.04f);
+            paint.setColor(0xFFFF6A3D);
+            canvas.drawLine(cx + ux * r * 0.74f, cy + uy * r * 0.74f, cx + ux * r * 0.97f, cy + uy * r * 0.97f, paint);
+
+            // The gear, on a light that blinks past the shift point.
+            final boolean shiftNow = redBand && rpm >= shift && (SystemClock.uptimeMillis() / 90 & 1) == 0;
+            if (shiftNow) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(RED);
+                canvas.drawCircle(cx, cy - r * 0.08f, r * 0.34f, paint);
+            }
+            final String g = gear < 0 ? "R" : gear == 0 ? "N" : Integer.toString(gear);
+            centred(canvas, g, cx, cy + r * 0.13f, r * 0.6f, shiftNow ? Color.WHITE : gear < 0 ? RED : AMBER, figures);
+            centred(canvas, Integer.toString(Math.round(speed)), cx, cy + r * 0.6f, r * 0.36f, Color.WHITE, figures);
+            centred(canvas, imperial ? "mph" : "km/h", cx, cy + r * 0.76f, r * 0.12f, GREY, labels);
+        }
+
+        private void drawBoxes(Canvas canvas, RectF area, boolean wide, int lap, int laps, int position, int cars) {
+            final boolean hasLap = lap > 0, hasPosition = position > 0;
+            final int n = (hasLap ? 1 : 0) + (hasPosition ? 1 : 0);
+            if (n == 0) return;
+            final float gap = Math.min(area.width(), area.height()) * 0.08f;
+            final RectF box = new RectF(area);
+            if (n == 2) {
+                if (wide) box.right = area.centerX() - gap / 2;
+                else box.bottom = area.centerY() - gap / 2;
+            }
+            if (hasLap) {
+                drawBox(canvas, box, french ? "TOUR" : "LAP", Integer.toString(lap), laps > 0 ? "/" + laps : "");
+                if (n == 2) {
+                    if (wide) box.offsetTo(area.centerX() + gap / 2, area.top);
+                    else box.offsetTo(area.left, area.centerY() + gap / 2);
+                }
+            }
+            if (hasPosition)
+                drawBox(canvas, box, french ? "PLACE" : "POS", Integer.toString(position), "/" + cars);
+        }
+
+        private void drawBox(Canvas canvas, RectF box, String label, String value, String total) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(CARD);
+            final float round = box.height() * 0.14f;
+            canvas.drawRoundRect(box, round, round, paint);
+            centred(canvas, label, box.centerX(), box.top + box.height() * 0.28f, box.height() * 0.2f, GREY, labels);
+            final float big = Math.min(box.height() * 0.56f, box.width() * 0.34f);
+            paint.setTypeface(figures);
+            paint.setTextSize(big);
+            final float first = paint.measureText(value);
+            paint.setTextSize(big * 0.62f);
+            final float second = paint.measureText(total);
+            float x = box.centerX() - (first + second) / 2;
+            final float base = box.top + box.height() * 0.83f;
+            paint.setTextAlign(Paint.Align.LEFT);
+            paint.setTextSize(big);
+            paint.setColor(Color.WHITE);
+            canvas.drawText(value, x, base, paint);
+            paint.setTextSize(big * 0.62f);
+            paint.setColor(GREY);
+            canvas.drawText(total, x + first, base, paint);
+        }
+
+        private void centred(Canvas canvas, String text, float x, float baseline, float size, int colour, Typeface face) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTypeface(face);
+            paint.setTextSize(size);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setColor(colour);
+            canvas.drawText(text, x, baseline, paint);
+        }
+    }
+}

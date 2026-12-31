@@ -222,6 +222,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
             course::CourseFile cf = course::CourseFile::parse(*course);
             ByteSpan g = cf.section(*course, course::kSlotReplayCameras);
             hud_.set_course_map(app.renderer(), cf.section(*course, course::kSlotCourseMap));
+            load_second_screen(cf.section(*course, course::kSlotCourseMap));
             hud_.reset_needles();
             // Billboard sprites (trees, spectators; slot 30).
             if (app.gpu()) billboards_.load(*app.gpu(), cf.section(*course, 30), ce.label);

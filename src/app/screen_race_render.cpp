@@ -1422,7 +1422,14 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
             draw_event_icons(app, 1);
             if (horizontal) ui.fill(0, half1.h - 1, W, 2, Color{0, 0, 0, 255});
         } else {
+            // (A second screen gets the data as the race has it, before an overlay mod hides parts.)
+            const bool on_second = show_second_screen(d);
             const auto commands = prepare_overlays(app, ui, d);
+            if (on_second) { // the map, the meters, the position and the lap are on the second screen
+                d.items &= u8(~(kItemMap | kItemMeters));
+                d.position = 0;
+                d.hide_lap = true;
+            }
             if (original_res_) { // the HUD in the 4:3 frame
                 d.four_three = true;
                 hud_.draw(ui.renderer(), d, &rect);

@@ -7,6 +7,8 @@ plugins {
 def quest = project.hasProperty('quest')
 // -Pabis=arm64-v8a: only these ABIs (comma-separated) instead of arm64-v8a and x86_64 (CI's pull requests).
 def abis = (project.findProperty('abis') ?: '').tokenize(',')
+// -Pduo: the second-screen build ("GT3 Duo"), with its own id so it installs beside the official app.
+def duo = project.hasProperty('duo')
 // -PcompilerLauncher=ccache: the native code compiled through a compiler cache (CI).
 def compilerLauncher = project.findProperty('compilerLauncher')
 
@@ -62,7 +64,8 @@ android {
     ndkVersion '27.0.12077973'
 
     defaultConfig {
-        applicationId 'org.gt3revisited.gt3r'
+        applicationId = duo ? 'org.gt3revisited.gt3r.duo' : 'org.gt3revisited.gt3r'
+        manifestPlaceholders = [appLabel: duo ? 'GT3 Duo' : '@string/app_name']
         minSdk 24
         targetSdk 35
         versionCode gt3rVersion[0] * 10000 + gt3rVersion[1] * 100 + gt3rVersion[2]

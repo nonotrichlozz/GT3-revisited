@@ -291,6 +291,37 @@ public class GT3Activity extends SDLActivity {
         deviceTestSeen = true;
     }
 
+    // A dual-screen handheld's second screen (SecondScreen.java; src/platform/second_screen.cpp).
+    private volatile SecondScreen secondScreen;
+
+    private SecondScreen secondScreen() { // (made by the game's thread)
+        if (secondScreen == null) secondScreen = new SecondScreen(this);
+        return secondScreen;
+    }
+
+    /** Called from native code (game thread): the course of the race about to show on the second screen. */
+    public boolean secondScreenCourse(int[] map, int width, int height, float[] line) {
+        secondScreen().course(map, width, height, line);
+        return true;
+    }
+
+    /** Called from native code (game thread) each frame of a race: whether the second screen shows it. */
+    public boolean secondScreenFrame(float[] values) {
+        return secondScreen().frame(values);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (secondScreen != null) secondScreen.start();
+    }
+
+    @Override
+    protected void onStop() {
+        if (secondScreen != null) secondScreen.stop();
+        super.onStop();
+    }
+
     // The game's Quit (SDL's main returned): SDL finishes the activity but keeps the process, which
     // cannot run the game again (SDL exits it inside the next onCreate and relies on the system
     // restarting it). Leave nothing to restart: the task leaves Recents and the process ends

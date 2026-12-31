@@ -1,0 +1,38 @@
+# GT3 Duo : la carte et les compteurs sur le second écran
+
+Version modifiée de GT3 Revisited pour les consoles Android à deux écrans. Pendant une course, l'écran du bas
+affiche le circuit, le compte-tours, la vitesse, le rapport, le tour et la place. La mini-carte et les compteurs
+disparaissent alors de l'écran du haut (les chronos y restent).
+
+## Sur l'écran du bas
+
+- **Toucher** : bascule entre le tracé net et la mini-carte d'origine du jeu.
+- **Appui long** : désactive le second écran (les compteurs reviennent en haut), puis le réactive.
+
+Il suit la langue de la console (français ou anglais) et l'unité de vitesse du jeu (km/h ou mph).
+
+## Installer
+
+1. Sur GitHub, onglet **Actions**, ouvrir **GT3 Duo APK**, puis la dernière exécution réussie.
+2. En bas de la page, télécharger **gt3-duo-apk** (il faut être connecté à GitHub), dézipper, installer
+   `gt3-duo.apk`.
+3. L'appli s'appelle **GT3 Duo** et s'installe à côté de l'officielle. Lui redonner la même image du jeu
+   (**Open disc image**).
+
+Pour garder la même carrière dans les deux applis : **Settings → Disc & saves → Save folder**, et choisir le même
+dossier dans chacune. Ne pas jouer avec les deux en même temps.
+
+## À savoir
+
+- La clé de signature est gardée dans le cache GitHub Actions. S'il reste 7 jours sans servir, la prochaine APK
+  aura une autre clé : il faudra désinstaller GT3 Duo avant de l'installer. Avec un **Save folder**, la carrière
+  reste dans son dossier.
+- Branchée à une télé, c'est la télé qui peut recevoir ce tableau de bord à la place du jeu : ce cas n'est pas
+  prévu pour l'instant, utiliser alors l'appli officielle.
+- Seulement pendant les courses jouées (pas les replays ni les démos), et pas en écran partagé à deux joueurs.
+
+## Dans le code
+
+`src/platform/second_screen.*` (pont vers Android), `src/app/screen_race_second.cpp` (données de course),
+`android/app/src/main/java/org/gt3revisited/gt3r/SecondScreen.java` (affichage), `-Pduo` dans
+`android/app/build.gradle`, `.github/workflows/duo-apk.yml`.
