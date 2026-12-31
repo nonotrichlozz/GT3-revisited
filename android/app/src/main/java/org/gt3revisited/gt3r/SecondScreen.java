@@ -1,6 +1,5 @@
 package org.gt3revisited.gt3r;
 
-import android.app.Activity;
 import android.app.Presentation;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -13,6 +12,7 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -21,17 +21,20 @@ import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 
 import java.util.Locale;
 
 /**
- * A dual-screen handheld's second screen during a race: the circuit, the tachometer, the speed, the gear, the lap and
- * the position. Native code sends the data (src/platform/second_screen.cpp). A tap switches the circuit between the
- * drawn road and the game's own map picture; a long press turns the second screen off (the race's picture then keeps
- * its mini-map and meters) and on again. Both choices are remembered.
+ * A dual-screen handheld's second screen: during a race the circuit, the tachometer, the speed, the gear, the lap and
+ * the position, over a background (SecondBackground). Native code sends the data (src/platform/second_screen.cpp).
+ * During a race a tap switches the circuit between the drawn road and the game's own map picture. Between races, two
+ * buttons choose the background and a tap changes the waves' colour. A long press turns the second screen off (the
+ * race's picture then keeps its mini-map and meters) and on again. The choices are remembered.
  */
 final class SecondScreen {
     private static final long IDLE_AFTER_MS = 1500; // no frame for this long: the race is over or left
@@ -46,7 +49,7 @@ final class SecondScreen {
         }
     }
 
-    private final Activity activity;
+    private final GT3Activity activity;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final SharedPreferences prefs;
     private final boolean french = "fr".equals(Locale.getDefault().getLanguage());
@@ -61,12 +64,21 @@ final class SecondScreen {
     private volatile boolean off, mapPicture;
     private Panel panel;     // (the UI thread alone, as `stopped`)
     private boolean stopped; // the activity is not visible
+    private final SecondBackground background;
 
-    SecondScreen(Activity activity) {
+    SecondScreen(GT3Activity activity) {
         this.activity = activity;
         prefs = activity.getSharedPreferences("second_screen", Context.MODE_PRIVATE);
         off = prefs.getBoolean("off", false);
         mapPicture = prefs.getBoolean("map_picture", false);
+        background = new SecondBackground(activity, prefs, () -> {
+            if (panel != null) panel.refresh();
+        });
+    }
+
+    /** The picture or video just picked for the background (UI thread). */
+    void chooseBackground(android.net.Uri chosen) {
+        background.choose(chosen);
     }
 
     /** The race's course (game thread). `pixels` are ARGB, empty where the course has no map picture. */
@@ -96,14 +108,18 @@ final class SecondScreen {
     /** The activity is no longer visible (UI thread). */
     void stop() {
         stopped = true;
-        if (panel != null) panel.dismiss();
+        if (panel != null) {
+            panel.film.release();
+            panel.dismiss();
+        }
         panel = null;
         dash = null;
     }
 
-    /** The activity is visible again (UI thread). */
+    /** The activity is in front (UI thread): the second screen shows from now on, menus included. */
     void start() {
         stopped = false;
+        handler.post(this::open);
     }
 
     private void open() {
@@ -113,6 +129,7 @@ final class SecondScreen {
         try {
             Panel shown = new Panel(activity, display);
             shown.setOnDismissListener(d -> { // (also when the screen is unplugged)
+                shown.film.release();
                 if (panel == shown) {
                     panel = null;
                     dash = null;
@@ -154,10 +171,12 @@ final class SecondScreen {
 
     private final class Panel extends Presentation {
         final Dash view;
+        final SecondBackground.Video film; // under the dashboard
 
         Panel(Context context, Display display) {
             super(context, display, R.style.AppTheme);
             view = new Dash(getContext());
+            film = new SecondBackground.Video(getContext(), background::videoFailed);
         }
 
         @Override
@@ -166,19 +185,33 @@ final class SecondScreen {
             Window window = getWindow();
             // Not focusable: a touch here must not take the controller away from the game.
             window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                    | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
             window.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
             setCancelable(false);
-            setContentView(view);
+            FrameLayout layers = new FrameLayout(getContext());
+            layers.addView(film, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            layers.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            setContentView(layers);
             view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+            refresh();
+        }
+
+        /** After a change of background, or of on and off. */
+        void refresh() {
+            film.pause(off);
+            film.play(background.video());
+            view.invalidate();
         }
     }
 
     /** The dashboard. */
     private final class Dash extends View {
-        private static final int CARD = 0xFF14171C;
+        private static final int CARD = 0xD914171C; // (the background shows through a little)
         private static final int LINE = 0xFF2A303A;
         private static final int ROAD = 0xFFD7DCE4;
         private static final int AMBER = 0xFFFFB300;
@@ -197,10 +230,20 @@ final class SecondScreen {
         private boolean circuitPicture;
         private float roadWidth;
 
+        private final RectF pick = new RectF(), waves = new RectF(); // the buttons between races
+        private float downX, downY;
+
         Dash(Context context) {
             super(context);
             setOnClickListener(v -> {
                 if (off) return;
+                if (!racing()) {
+                    if (pick.contains(downX, downY)) activity.pickSecondBackground();
+                    else if (waves.contains(downX, downY)) background.choose(null);
+                    else if (background.waves()) background.nextColour();
+                    invalidate();
+                    return;
+                }
                 mapPicture = !mapPicture;
                 prefs.edit().putBoolean("map_picture", mapPicture).apply();
                 invalidate();
@@ -208,29 +251,76 @@ final class SecondScreen {
             setOnLongClickListener(v -> {
                 off = !off;
                 prefs.edit().putBoolean("off", off).apply();
+                if (panel != null) panel.refresh();
                 invalidate();
                 return true;
             });
         }
 
         @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                downX = event.getX();
+                downY = event.getY();
+            }
+            return super.onTouchEvent(event);
+        }
+
+        @Override
+        protected boolean verifyDrawable(Drawable who) { // (an animated background asks to be redrawn)
+            return background.owns(who) || super.verifyDrawable(who);
+        }
+
+        private boolean racing() {
+            final float[] v = frame;
+            return v != null && v.length >= 11 && course != null
+                    && SystemClock.uptimeMillis() - frameTime <= IDLE_AFTER_MS;
+        }
+
+        // Between races: the background's buttons over it.
+        private void drawIdle(Canvas canvas, float w, float h, float unit) {
+            if (background.waves()) {
+                centred(canvas, "GT3", w / 2, h * 0.34f, unit * 0.2f, 0x66FFFFFF, figures);
+                centred(canvas, french ? "Toucher le fond : autre couleur" : "Tap the background: another colour",
+                        w / 2, h - unit * 0.2f, unit * 0.038f, 0xB3FFFFFF, labels);
+            }
+            final float height = unit * 0.1f, width = w * 0.43f, gap = w * 0.03f, top = h - height - unit * 0.05f;
+            pick.set(w / 2 - gap / 2 - width, top, w / 2 - gap / 2, top + height);
+            waves.set(w / 2 + gap / 2, top, w / 2 + gap / 2 + width, top + height);
+            drawButton(canvas, pick, french ? "MA PHOTO OU VIDÉO" : "MY PICTURE OR VIDEO");
+            drawButton(canvas, waves, french ? "VAGUES" : "WAVES");
+        }
+
+        private void drawButton(Canvas canvas, RectF button, String text) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(CARD);
+            canvas.drawRoundRect(button, button.height() / 2, button.height() / 2, paint);
+            centred(canvas, text, button.centerX(), button.centerY() + button.height() * 0.13f,
+                    button.height() * 0.36f, Color.WHITE, labels);
+        }
+
+        @Override
         protected void onDraw(Canvas canvas) {
             final int w = getWidth(), h = getHeight();
-            canvas.drawColor(Color.BLACK);
             final float unit = Math.min(w, h);
             if (off) {
+                background.rest();
+                canvas.drawColor(Color.BLACK);
                 centred(canvas, french ? "Second écran désactivé" : "Second screen off", w / 2f, h / 2f, unit * 0.06f,
                         GREY, labels);
                 centred(canvas, french ? "Appui long pour le réactiver" : "Long press to turn it on", w / 2f,
                         h / 2f + unit * 0.09f, unit * 0.045f, GREY, labels);
                 return;
             }
-            final float[] v = frame;
-            final Course c = course;
-            if (v == null || v.length < 11 || c == null || SystemClock.uptimeMillis() - frameTime > IDLE_AFTER_MS) {
-                centred(canvas, "GT3", w / 2f, h / 2f + unit * 0.07f, unit * 0.2f, LINE, figures);
+            final boolean racing = racing();
+            background.draw(canvas, w, h, racing, this);
+            if (!racing) {
+                drawIdle(canvas, w, h, unit);
+                if (background.waves()) postInvalidateDelayed(33); // (the waves move between races too)
                 return;
             }
+            final float[] v = frame;
+            final Course c = course;
             final float speed = v[0], rpm = v[2], max = Math.max(1000f, v[3]), shift = v[4];
             final boolean imperial = v[1] != 0;
             final int gear = (int) v[5], lap = (int) v[6], laps = (int) v[7], position = (int) v[8], cars = (int) v[9];

@@ -125,6 +125,8 @@ public class GT3Activity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         if (keepJoinLink(getIntent())) setIntent(new Intent(Intent.ACTION_MAIN));
         super.onCreate(savedInstanceState);
+        // The second screen shows its background from the start (not from the device test's copy).
+        if (!(this instanceof DeviceTestActivity)) secondScreen();
     }
 
     // The display's refresh rate ([video] frame_rate_target; not in the headset build, which never asks): the mode asked
@@ -311,9 +313,26 @@ public class GT3Activity extends SDLActivity {
     }
 
     @Override
-    protected void onStart() {
-        super.onStart();
+    protected void onResume() {
+        super.onResume();
         if (secondScreen != null) secondScreen.start();
+    }
+
+    // The second screen's background: a picture or a video of the player's (SecondBackground).
+    private static final int REQUEST_SECOND_BACKGROUND = 0x6737;
+
+    /** Shows the system's file picker (UI thread; a button on the second screen). */
+    void pickSecondBackground() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*"})
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQUEST_SECOND_BACKGROUND);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.w("GT3R", "Cannot open the background picker", e);
+        }
     }
 
     @Override
@@ -399,6 +418,14 @@ public class GT3Activity extends SDLActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQUEST_DISC) {
             onDiscPicked(resultCode, data);
+            return;
+        }
+        if (requestCode == REQUEST_SECOND_BACKGROUND) {
+            Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (uri != null && secondScreen != null) {
+                keepReadAccess(data, uri);
+                secondScreen.chooseBackground(uri);
+            }
             return;
         }
         if (requestCode == REQUEST_MUSIC_FOLDER) {

@@ -11,6 +11,17 @@ disparaissent alors de l'écran du haut (les chronos y restent).
 
 Il suit la langue de la console (français ou anglais) et l'unité de vitesse du jeu (km/h ou mph).
 
+## Le fond
+
+Des vagues animées, dessinées par l'appli (aucun fichier). Entre deux courses (dans les menus) :
+
+- **Toucher le fond** : change la couleur (bleu, rouge, vert, violet, gris).
+- **MA PHOTO OU VIDÉO** : choisir une image, un GIF ou une petite vidéo de la console (la liste des fichiers s'ouvre
+  sur l'écran du haut). La vidéo tourne en boucle, sans son.
+- **VAGUES** : revenir aux vagues.
+
+Pendant la course, le fond est assombri pour garder les compteurs lisibles.
+
 ## Installer
 
 1. Sur GitHub, onglet **Actions**, ouvrir **GT3 Duo APK**, puis la dernière exécution réussie.
