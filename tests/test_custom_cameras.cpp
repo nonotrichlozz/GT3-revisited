@@ -446,3 +446,27 @@ TEST(race_camera_custom_seat) {
         CHECK(near(f.y, 0.0f) && f.x * v.x + f.z * v.z > 0.99f * std::hypot(v.x, v.z));
     }
 }
+
+// The second screen's mirror camera: the in-car view in every view, unmoved by looking back.
+TEST(race_camera_rear_view) {
+    sim::VehicleSetup setup;
+    sim::VehicleState s;
+    s.position = {10, 2, -30};
+    const float h = 0.4f;
+    s.orientation = {std::cos(h / 2), 0, std::sin(h / 2), 0};
+    const double dt = 1.0 / 60.0;
+    CameraRig bumper;
+    bumper.set_shake(false);
+    bumper.update(s, setup, PadState{}, dt);
+    for (CameraMode m : {CameraMode::Bumper, CameraMode::Chase, CameraMode::ChaseFar, CameraMode::Roof}) {
+        CameraRig c;
+        c.set_shake(false);
+        c.set_mode(m);
+        c.update(s, setup, PadState{}, dt);
+        CHECK(near(c.rear_eye(), bumper.eye()) && near(c.rear_view(), bumper.view()));
+        CHECK(near(c.rear_fovy(), bumper.fovy(), 1e-5f));
+        c.set_look_back(true);
+        c.update(s, setup, PadState{}, dt);
+        CHECK(near(c.rear_eye(), bumper.eye()) && near(c.rear_view(), bumper.view()));
+    }
+}

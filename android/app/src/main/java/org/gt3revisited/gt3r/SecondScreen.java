@@ -27,12 +27,13 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
+import java.nio.ByteBuffer;
 import java.util.Locale;
 
 /**
- * A dual-screen handheld's second screen: during a race the circuit, the tachometer, the speed, the gear, the lap,
- * the position, the times and the tyre gauge, over a background (SecondBackground). Native code sends the data
- * (src/platform/second_screen.cpp).
+ * A dual-screen handheld's second screen: during a race the rear-view mirror, the circuit, the tachometer, the speed,
+ * the gear, the lap, the position, the times and the tyre gauge, over a background (SecondBackground). Native code
+ * sends the data (src/platform/second_screen.cpp).
  * During a race a tap switches the circuit between the drawn road and the game's own map picture. Between races, two
  * buttons choose the background and a tap changes the waves' colour. A long press turns the second screen off (the
  * race's picture then keeps its mini-map and meters) and on again. The choices are remembered.
@@ -60,6 +61,10 @@ final class SecondScreen {
     private volatile float[] frame; // second_screen.cpp's values
     private volatile long frameTime;
     private long nextTry; // (the game's thread alone)
+    private final Bitmap[] mirrors = new Bitmap[3]; // filled in turn, so the one being drawn is left alone
+    private int mirrorNext;                         // (the game's thread alone)
+    private volatile Bitmap mirrorPicture;
+    private volatile long mirrorTime;
 
     private volatile Dash dash; // the view on the second screen while the panel is up
     private volatile boolean off, mapPicture;
@@ -87,6 +92,19 @@ final class SecondScreen {
         Bitmap map = width > 0 && height > 0 && pixels.length == width * height
                 ? Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888) : null;
         course = new Course(map, line);
+    }
+
+    /** The rear-view mirror's picture (game thread): RGBA bytes, the top row first; copied here. */
+    void mirror(ByteBuffer rgba, int width, int height) {
+        if (width <= 0 || height <= 0 || rgba.capacity() < 4 * width * height) return;
+        Bitmap next = mirrors[mirrorNext];
+        if (next == null || next.getWidth() != width || next.getHeight() != height)
+            next = mirrors[mirrorNext] = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        rgba.rewind();
+        next.copyPixelsFromBuffer(rgba);
+        mirrorNext = (mirrorNext + 1) % mirrors.length;
+        mirrorPicture = next;
+        mirrorTime = SystemClock.uptimeMillis();
     }
 
     /** One frame of the race (game thread): true while the second screen shows it. */
@@ -225,6 +243,7 @@ final class SecondScreen {
         private final RectF rect = new RectF();
         private final Matrix toCircuit = new Matrix(); // map pixels to `circuit`
         private final Matrix toView = new Matrix();    // map pixels to the view
+        private final Path corners = new Path();       // the mirror's picture, rounded
 
         private Bitmap circuit; // the road or the map picture, drawn once per course, size and choice
         private Course circuitCourse;
@@ -330,18 +349,22 @@ final class SecondScreen {
             final int tyresAt = 13 + 3 * lines, carsAt = tyresAt + tyres;
             if (count < 0 || lines < 0 || tyres < 0 || v.length < carsAt + 2 * count) return;
 
+            // The rear-view mirror across the top (while pictures of it arrive: every view has it here).
             // A wide screen: the circuit on the left, the meters on the right. Else: the circuit on top.
             final float pad = unit * 0.035f;
+            final Bitmap back = mirrorPicture;
+            final float top = back != null && SystemClock.uptimeMillis() - mirrorTime <= IDLE_AFTER_MS
+                    ? drawMirror(canvas, back, w, h, pad) + pad : pad;
             final boolean wide = w >= h * 1.25f;
             final RectF map = new RectF(), dial = new RectF(), boxes = new RectF();
             if (wide) {
                 final float split = w * 0.57f;
-                map.set(pad, pad, split - pad / 2, h - pad);
-                dial.set(split + pad / 2, pad, w - pad, h * 0.74f);
+                map.set(pad, top, split - pad / 2, h - pad);
+                dial.set(split + pad / 2, top, w - pad, h * 0.74f);
                 boxes.set(split + pad / 2, h * 0.74f + pad, w - pad, h - pad);
             } else {
                 final float split = h * 0.56f;
-                map.set(pad, pad, w - pad, split);
+                map.set(pad, top, w - pad, split);
                 dial.set(pad, split + pad, w * 0.62f, h - pad);
                 boxes.set(w * 0.62f + pad, split + pad, w - pad, h - pad);
             }
@@ -357,6 +380,33 @@ final class SecondScreen {
             drawDial(canvas, dial, speed, imperial, rpm, max, shift, gear);
             drawBoxes(canvas, boxes, wide, lap, laps, position, cars);
             postInvalidateDelayed(IDLE_AFTER_MS + 100); // (to the idle picture once the frames stop)
+        }
+
+        // ---- the rear-view mirror
+
+        // Draws the mirror, framed, at the top in the middle; returns its frame's bottom.
+        private float drawMirror(Canvas canvas, Bitmap picture, int w, int h, float pad) {
+            final float frame = pad * 0.3f, ratio = (float) picture.getWidth() / picture.getHeight();
+            final float tall = Math.min(h * 0.2f, (w - 2 * pad - 2 * frame) / ratio), wide = tall * ratio;
+            rect.set((w - wide) / 2 - frame, pad * 0.6f, (w + wide) / 2 + frame, pad * 0.6f + tall + 2 * frame);
+            final float bottom = rect.bottom, round = tall * 0.16f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFF0C0E11);
+            canvas.drawRoundRect(rect, round, round, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(frame * 0.3f);
+            paint.setColor(LINE);
+            canvas.drawRoundRect(rect, round, round, paint);
+            rect.inset(frame, frame);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.WHITE);
+            corners.reset();
+            corners.addRoundRect(rect, round - frame, round - frame, Path.Direction.CW);
+            canvas.save();
+            canvas.clipPath(corners);
+            canvas.drawBitmap(picture, null, rect, paint);
+            canvas.restore();
+            return bottom;
         }
 
         // ---- the circuit

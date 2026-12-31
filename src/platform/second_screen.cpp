@@ -44,10 +44,21 @@ bool second_screen_frame(const SecondFrame& f) {
     });
 }
 
+void second_screen_mirror(const u32* rgba, int w, int h) {
+    with_activity_method("secondScreenMirror", "(Ljava/nio/ByteBuffer;II)Z", [&](JNIEnv* env, jobject activity, jmethodID m) -> bool {
+        const jobject pixels = env->NewDirectByteBuffer(const_cast<u32*>(rgba), jlong(w) * h * 4);
+        if (!pixels) return false;
+        const bool taken = env->CallBooleanMethod(activity, m, pixels, jint(w), jint(h)) != JNI_FALSE;
+        env->DeleteLocalRef(pixels);
+        return taken && !env->ExceptionCheck();
+    });
+}
+
 #else
 
 void second_screen_course(const SecondCourse&) {}
 bool second_screen_frame(const SecondFrame&) { return false; }
+void second_screen_mirror(const u32*, int, int) {}
 
 #endif
 

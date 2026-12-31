@@ -117,6 +117,11 @@ public:
     render::Vec3 mirror_eye() const { return mode_ == CameraMode::Custom ? mirror_eye_ : modded_ ? placed_.eye : eye_; }
     render::Mat4 mirror_view() const { return mode_ == CameraMode::Custom ? mirror_view_ : modded_ ? placed_.view : view_; }
     float mirror_fovy() const { return mode_ == CameraMode::Custom ? mirror_fovy_ : modded_ ? placed_.fovy : fovy_; }
+    // Ours: the rear view for a second screen's mirror: the in-car eye and view along the car, looked through
+    // backwards like the mirror, the same in every view (chase, looking back or around included).
+    render::Vec3 rear_eye() const { return rear_eye_; }
+    render::Mat4 rear_view() const { return rear_view_; }
+    float rear_fovy() const { return rear_fovy_; }
     static constexpr render::Vec3 kFallbackPoint0{0, -0.8f, 0}, kFallbackPoint1{0, -1.5f, -6.0f}; // (no GTCI points)
     static constexpr float kLookStart = 0.2f, kLookFull = 0.5f; // the stick's reach: turn from, full turn at
     static constexpr float kLookRate = 14.0f;                   // the ease (1/s; 95 % in about 0.2 s)
@@ -372,6 +377,9 @@ private:
     render::Vec3 mirror_eye_{};
     render::Mat4 mirror_view_;
     float mirror_fovy_ = 0.8f;
+    render::Vec3 rear_eye_{};
+    render::Mat4 rear_view_;
+    float rear_fovy_ = 0.8f;
 };
 
 } // namespace gt3r::race

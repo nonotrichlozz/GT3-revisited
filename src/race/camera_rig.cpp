@@ -233,6 +233,17 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
     sim::Vec3 fwd_s = rotate(s.orientation, {0, 0, -1}), up_s = rotate(s.orientation, {0, 1, 0});
     render::Vec3 fwd = rv(fwd_s), up = rv(up_s);
 
+    // Ours: the second screen's mirror camera (rear_view), GT3's in-car view point whatever the view on screen.
+    {
+        const float q = setup.wheels[0].ride_height > 0 ? setup.wheels[0].ride_height : 0.13f;
+        const render::Vec3 origin = rv(s.position + rotate(s.orientation, {0, q, 0}));
+        const render::Vec3 r = render::normalize(render::cross(fwd, up));
+        const render::Vec3 e = point_[0] * -1.0f;
+        rear_eye_ = origin + r * e.x + up * e.y - fwd * e.z;
+        rear_view_ = render::look_at(rear_eye_, rear_eye_ + fwd, up);
+        rear_fovy_ = ReplayDirector::zoom_fovy(1.7320508f);
+    }
+
     // Chase smoothing runs in every mode so switching back is seamless.
     float yaw = heading_yaw(s.orientation);
     float speed = s.speed_kmh / 3.6f;

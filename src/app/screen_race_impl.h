@@ -466,7 +466,7 @@ private:
     MapCar env_map_car(bool p2) const;
     bool update_env_cube(bool p2 = false);
     void draw_mirror(App& app, Ui& ui, const SDL_FRect& frame, const render::DrawOptions& main, bool p2 = false,
-                     bool half = false);
+                     bool half = false, bool second_screen = false);
     SDL_FRect mirror_rect(const SDL_FRect& frame, bool half, const CustomCamera* custom) const;
     // The main view's own-car opacity (CameraRig::body_blocks_view): eased to 0 while `blocks`, back
     // to 1 after, over kCarFade seconds of wall time; 0 = not drawn.
@@ -1507,6 +1507,11 @@ private:
     sim::VehicleState render_state2_;
     std::unique_ptr<render::View3D> view2_;
     std::unique_ptr<render::View3D> mirror_view_, mirror_view2_;
+    // The second screen's mirror (screen_race_second.cpp): its picture's size (GT3's mirror on a wide screen is 3.5:1).
+    static constexpr int kSecondMirrorW = 560, kSecondMirrorH = 160;
+    struct SecondMirror;
+    std::shared_ptr<SecondMirror> second_mirror_;
+    bool on_second_ = false; // the second screen showed the race's last frame
 #if GT3R_XR
     std::unique_ptr<render::View3D> vr_views_[2]; // the eyes (screen_race_vr.cpp)
 #endif
@@ -1650,6 +1655,8 @@ private:
     // frame of a live race, and the map's transform for its points.
     void load_second_screen(ByteSpan gtcm);
     bool show_second_screen(const HudData& d);
+    void draw_second_mirror(App& app, const render::Mat4& view, const render::Mat4& proj, const render::Vec3& eye,
+                            const render::DrawOptions& options); // (items_: the mirror's)
     void second_point(float x, float z, std::vector<float>& out) const;
     platform::SecondCourse second_course_;
     CourseMapImage second_map_; // (its picture moved into second_course_; w 0: the course has none)

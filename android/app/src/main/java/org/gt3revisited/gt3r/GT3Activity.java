@@ -312,6 +312,12 @@ public class GT3Activity extends SDLActivity {
         return secondScreen().frame(values);
     }
 
+    /** Called from native code (game thread): the rear-view mirror's picture, RGBA bytes, top row first. */
+    public boolean secondScreenMirror(java.nio.ByteBuffer pixels, int width, int height) {
+        secondScreen().mirror(pixels, width, height);
+        return true;
+    }
+
     @Override
     protected void onResume() {
         super.onResume();

@@ -1,9 +1,12 @@
 # GT3 Duo : la carte et les compteurs sur le second écran
 
 Version modifiée de GT3 Revisited pour les consoles Android à deux écrans. Pendant une course, l'écran du bas
-affiche le circuit, le compte-tours, la vitesse, le rapport, le tour, la place, les temps (meilleur, dernier, tour en
-cours) et l'usure des pneus. Tout cela disparaît alors de l'écran du haut. Seuls les messages de passage y restent
-(décompte, temps intermédiaires, WRONG WAY, FINISH).
+affiche le rétroviseur, le circuit, le compte-tours, la vitesse, le rapport, le tour, la place, les temps (meilleur,
+dernier, tour en cours) et l'usure des pneus. Tout cela disparaît alors de l'écran du haut. Seuls les messages de
+passage y restent (décompte, temps intermédiaires, WRONG WAY, FINISH).
+
+Le rétroviseur est le même dans toutes les vues, y compris les vues extérieures (le jeu d'origine ne l'affiche qu'en
+vue intérieure).
 
 ## Sur l'écran du bas
 

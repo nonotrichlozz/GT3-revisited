@@ -1,9 +1,9 @@
 #pragma once
 
 // A dual-screen handheld's second screen: during a live race the circuit, the tachometer, the
-// speed, the gear, the lap, the position, the times and the tyre gauge are shown there, and the
-// race's own picture leaves them out. Android only (android/.../SecondScreen.java draws it); elsewhere,
-// and on a device with one screen, nothing is shown and second_screen_frame returns false.
+// speed, the gear, the lap, the position, the times, the tyre gauge and the rear-view mirror are
+// shown there, and the race's own picture leaves them out. Android only (android/.../SecondScreen.java
+// draws it); elsewhere, and on a device with one screen, nothing is shown and second_screen_frame returns false.
 
 #include "base/bytes.h"
 
@@ -37,5 +37,7 @@ struct SecondFrame {
 
 void second_screen_course(const SecondCourse& course);
 bool second_screen_frame(const SecondFrame& frame); // true: the second screen shows the race
+// The rear-view mirror's picture: `w` x `h` RGBA texels, top row first (copied before this returns).
+void second_screen_mirror(const u32* rgba, int w, int h);
 
 } // namespace gt3r::platform

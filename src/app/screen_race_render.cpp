@@ -8,6 +8,7 @@
 #include "app/disc_text.h"
 
 #include <limits>
+#include <utility>
 #include "base/frame_clock.h"
 #include "platform/render_scale.h"
 #include "race/car_icon_camera.h"
@@ -103,21 +104,23 @@ SDL_FRect RaceScreen::mirror_rect(const SDL_FRect& frame, bool half, const Custo
 
 // Rear-view mirror (onboard cameras, custom cameras with theirs on; GT3: a 1 px black outline,
 // the in-car view with z flipped (looking back, mirrored), 1.3x zoom, far 120 m). `p2` / `half`:
-// player 2's camera / a 4:3 2P half.
+// player 2's camera / a 4:3 2P half. `second_screen`: the second screen's, from the in-car view whatever
+// the view on screen (CameraRig::rear_view), into a picture of its own instead of the frame.
 void RaceScreen::draw_mirror(App& app, Ui& ui, const SDL_FRect& frame, const render::DrawOptions& main, bool p2,
-                             bool half) {
+                             bool half, bool second_screen) {
     const CameraRig& cam = p2 ? camera2_ : camera_;
-    const CustomCamera* custom = cam.custom();
+    const CustomCamera* custom = second_screen ? nullptr : cam.custom();
     const float size = custom ? custom->mirror_size : 1.0f;
-    const SDL_FRect mr = mirror_rect(frame, half, custom);
+    const SDL_FRect mr = second_screen ? SDL_FRect{0, 0, float(kSecondMirrorW), float(kSecondMirrorH)}
+                                       : mirror_rect(frame, half, custom);
     std::unique_ptr<render::View3D>& mv = p2 ? mirror_view2_ : mirror_view_;
     if (!mv) mv = std::make_unique<render::View3D>(*app.gpu());
     // From the in-car view (a custom camera's too: CameraRig::mirror_view), looking back.
-    const render::Mat4 cam_view = cam.mirror_view();
-    render::Vec3 eye = cam.mirror_eye();
+    const render::Mat4 cam_view = second_screen ? cam.rear_view() : cam.mirror_view();
+    render::Vec3 eye = second_screen ? cam.rear_eye() : cam.mirror_eye();
     // Our 1.3x zoom of the view as it was before GT3's y scale (the mirror's own scales are
     // runtime values, presentation §M2), at the mirror's own aspect.
-    float t = std::tan(cam.mirror_fovy() * 0.5f) / (1.3f * ReplayDirector::kYScale);
+    float t = std::tan((second_screen ? cam.rear_fovy() : cam.mirror_fovy()) * 0.5f) / (1.3f * ReplayDirector::kYScale);
     TyreSmoke::View sv = smoke_view(cam, mr.w / mr.h, 2.0f * std::atan(t));
     sv.forward = {cam_view.at(2, 0), cam_view.at(2, 1), cam_view.at(2, 2)}; // the mirror looks back
     sv.far_m = 120;
@@ -142,6 +145,10 @@ void RaceScreen::draw_mirror(App& app, Ui& ui, const SDL_FRect& frame, const ren
     if (half) o.fixed_width = o.fixed_height = 0;
     render::Mat4 proj = render::perspective(2.0f * std::atan(t), mr.w / mr.h, 0.1f, 120.0f);
     render::Mat4 view = render::scale({1, 1, -1}) * cam_view;
+    if (second_screen) {
+        draw_second_mirror(app, view, proj, eye, o);
+        return;
+    }
     // An opaque backing: the course passes keep the target's alpha, which is transparent on a
     // VR HUD panel.
     SDL_SetRenderDrawColor(ui.renderer(), 0, 0, 0, 255);
@@ -1345,7 +1352,11 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     if (export_) export_drawn(app); // (its frame's end: read back and written)
     if (!(export_ || ss) || !photo_add) break;
     } // (the passes)
-    if (!replaying_ && !demo_replay() && !race_preview_ && camera_.shows_mirror() && (!split || horizontal)) // (no mirror in a replay's or demonstration's driver's view)
+    // A second screen that shows the race has the mirror, in every view: the race's own picture then has none.
+    // (on_second_: the last frame's, set again below when this one's HUD goes there.)
+    const bool mirror_below = std::exchange(on_second_, false) && !split && !replaying_ && !demo_replay() && !race_preview_;
+    if (mirror_below) draw_mirror(app, ui, rect, o, false, false, true);
+    else if (!replaying_ && !demo_replay() && !race_preview_ && camera_.shows_mirror() && (!split || horizontal)) // (no mirror in a replay's or demonstration's driver's view)
         draw_mirror(app, ui, rect, o, false, split);
     if (split) {
         if (!view2_) view2_ = std::make_unique<render::View3D>(*app.gpu());
@@ -1424,8 +1435,9 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         } else {
             // (A second screen gets the data as the race has it, before an overlay mod hides parts.)
             const bool on_second = show_second_screen(d);
+            on_second_ = on_second;
             const auto commands = prepare_overlays(app, ui, d);
-            if (on_second) { // the map, meters, tyres, position, lap and times are on the second screen
+            if (on_second) { // the map, meters, tyres, position, lap, times and mirror are on the second screen
                 d.items &= u8(~(kItemMap | kItemMeters | kItemTires)); // (kItemTimes stays: the pop-ups)
                 d.position = 0;
                 d.hide_lap = true;
